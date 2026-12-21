@@ -152,8 +152,10 @@ endif
 # ! EVERY TARGET THAT REPORTS THEM ASKS (the user, the same day: «make deve
 # chiedere se puo eseguirlo automaticamente» - make tools64 only printed the
 # remedy): the same targets as the clones' entry of tools/ambiente.sh.
-CLONI_BERSAGLI    := iso iso64 tools64
-ifneq ($(filter $(CLONI_BERSAGLI),$(MAKECMDGOALS)),)
+# ! AND EVERY MAKE, `make` ALONE TOO (21 December 2026, the user: «quando
+# viene eseguito make [...] lo clona se e' un sorgente», answer "Tutti").
+CLONI_BERSAGLI    := $(AMBIENTE_BERSAGLI)
+ifneq ($(filter $(CLONI_BERSAGLI),$(or $(MAKECMDGOALS),all)),)
 $(shell bash tools/ripara-cloni.sh -chiedi >&2)
 endif
 # ! OPENSSL SI COSTRUISCE DAL SUO CLONE (19 December 2026, the user: «da make
@@ -191,6 +193,18 @@ ifneq ($(shell grep -qs FB_COMPTARGET_EXOS freebasic/FreeBASIC-$(FB_VERSIONE_QUI
 $(shell bash tools/freebasic-exos/prendi.sh $(FB_VERSIONE_QUI) >&2)
 endif
 endif
+# ! WHAT IS MISSING IS MADE, ASKING (21 December 2026, the user: «se non
+# trova un componente lo dichiara se e' installabile o lo clona se e' un
+# sorgente cosi che possa costruire tutti gli strumenti per la creazione
+# definitiva», «make deve fare tutto in autonomia e dire all'utente come
+# risolvere delle mancanze tipo software mancanti»). tools/ambiente.sh
+# -chiedi, for each target: the toolchain's sources (tools/prendi-sorgenti.sh,
+# at the versions EX-OS's changes are for; a tree of another version is
+# said, never forced), then the missing parts our scripts build (one question,
+# then each in order), then the host's packages to install with sudo, in one
+# line. It never stops make: the check after it does.
+$(foreach b,$(filter $(AMBIENTE_BERSAGLI),$(or $(MAKECMDGOALS),all)),\
+  $(shell $(if $(filter $(b),$(firstword $(filter $(AMBIENTE_BERSAGLI),$(or $(MAKECMDGOALS),all)))),,SORGENTI_NO=1) bash tools/ambiente.sh -chiedi $(b) >&2))
 $(foreach b,$(filter $(AMBIENTE_BERSAGLI),$(or $(MAKECMDGOALS),all)),\
   $(if $(filter 0,$(shell bash tools/ambiente.sh -per $(b) >&2; echo $$?)),,\
     $(error 'make $(b)': mancano parti indispensabili, i rimedi sono qui sopra (tutto l'elenco: make ambiente-stato))))

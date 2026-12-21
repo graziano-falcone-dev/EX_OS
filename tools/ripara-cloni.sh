@@ -291,9 +291,14 @@ modifiche_exos() {
     [ ${#lista[@]} -gt 0 ] || { echo "  $d: nessuna modifica di EX-OS da rimettere (tools/$nome-exos)"; return 0; }
     for f in "${lista[@]}"; do
         patch -p1 -d "$d" --dry-run --quiet < "$f" > /dev/null 2>&1 ||
-            { echo "! $d: $f non si applica al clone appena fatto"; no=1; }
+            { echo "! $d: $f non entra nel clone appena fatto"; no=1; }
     done
-    [ $no -eq 0 ] || { echo "! $d: le modifiche di EX-OS vanno rimesse a mano (patch -p1 -d $d < ...)"; GUAI=$((GUAI + 1)); return 1; }
+    # ! SAID AS A VERSION (21 December 2026, the user: «se manca deve
+    # dichiarare che la patch e' per una versione precedente»)
+    [ $no -eq 0 ] || { echo "! $d: la patch di EX-OS e' per una versione precedente di $nome: il clone e'" \
+                            "${ver:-senza ramo exos-} al commit $(git -C "$d" rev-parse --short HEAD 2>/dev/null)," \
+                            "cambiato dopo. Non applico niente a meta': va rifatta per questa versione."
+                       GUAI=$((GUAI + 1)); return 1; }
     for f in "${lista[@]}"; do
         patch -p1 -d "$d" --quiet --no-backup-if-mismatch < "$f" > /dev/null ||
             { echo "! $d: $f a meta': guardare con git -C $d status"; GUAI=$((GUAI + 1)); return 1; }

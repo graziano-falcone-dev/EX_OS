@@ -33,19 +33,43 @@ cd "$(dirname "$0")/.." || exit 1
 
 # Where the toolchains live: cross_build/ if it is there, else the old place
 # in the home (the same choice as `dentro` in the Makefile).
-dentro() { if [ -d "${EXOS_FUORI}/cross_build/$1" ]; then echo "${EXOS_FUORI}/cross_build/$1"; else echo "$HOME/$1"; fi; }
+# Neither there (a new machine): cross_build/, where tools/gcc-exos/cross32.sh
+# builds it when -chiedi runs it - so the test after the build looks there.
+dentro() { if [ -d "${EXOS_FUORI}/cross_build/$1" ] || [ ! -d "$HOME/$1" ]; then echo "${EXOS_FUORI}/cross_build/$1"; else echo "$HOME/$1"; fi; }
 C32=$(dentro exos-cross)
 C64=${EXOS_FUORI}/cross_build/exos-cross64
 N32=$(dentro exos-native)
 N64=${EXOS_FUORI}/cross_build/exos-native64
 
-PER=""
+PER=""; CHIEDI=""
 case "${1:-}" in
     "") ;;
-    -per) PER="${2:-}"; [ -n "$PER" ] || { echo "uso: $0 [-per BERSAGLIO]" >&2; exit 2; } ;;
-    -h|--help|-aiuto) sed -n '3,13p' "$0" | sed 's/^# \?//'; exit 0 ;;
-    *) echo "uso: $0 [-per BERSAGLIO]" >&2; exit 2 ;;
+    -per) PER="${2:-}"; [ -n "$PER" ] || { echo "uso: $0 [-per BERSAGLIO | -chiedi BERSAGLIO]" >&2; exit 2; } ;;
+    -chiedi) PER="${2:-}"; CHIEDI=1; [ -n "$PER" ] || { echo "uso: $0 -chiedi BERSAGLIO" >&2; exit 2; } ;;
+    -h|--help|-aiuto) sed -n '3,22p' "$0" | sed 's/^# \?//'; exit 0 ;;
+    *) echo "uso: $0 [-per BERSAGLIO | -chiedi BERSAGLIO]" >&2; exit 2 ;;
 esac
+
+# ! -chiedi: MAKE DOES WHAT IT CAN BY ITSELF (21 December 2026, the user: «a
+# me serve che quando viene eseguito make questo se non trova un componente
+# lo dichiara se e' installabile o lo clona se e' un sorgente cosi che possa
+# costruire tutti gli strumenti per la creazione definitiva»; then «make deve
+# fare tutto in autonomia e dire all'utente come risolvere delle mancanze
+# tipo software mancanti»; answers: every target, build too, asking first,
+# the toolchain's sources from the network). Before -per, the Makefile calls
+# -chiedi for each target on its command line (make alone is make all):
+#   1. the toolchain's sources, tools/prendi-sorgenti.sh -chiedi (GCC,
+#      binutils, GMP, MPFR, MPC, openlibm, GNU make, NASM, at the versions
+#      EX-OS's changes are for)
+#   2. what is missing for the target and is made by one of our scripts: the
+#      list, one question (s all, u one by one, N none), then each in the
+#      order of this file, tested again before it runs (one build often
+#      brings the next part with it: cross32.sh makes libgcc and libm too)
+#   3. the host's programs: make cannot install them (they want sudo): one
+#      line with the packages to install
+# COSTRUISCI_SI=1 answers yes in advance, COSTRUISCI_NO=1 does not ask;
+# without a terminal nothing is built. It always ends with 0: then -per says
+# what is still missing, and stops the target if it cannot do without it.
 
 # --- the tests -----------------------------------------------------------------
 c()      { command -v "$1" > /dev/null 2>&1; }
@@ -53,6 +77,28 @@ gcc_m()  { echo 'int x;' | gcc "$1" -x c -c -o /dev/null - > /dev/null 2>&1; }
 libgcc() { ls "$1"/lib/gcc/"$2"/*/libgcc.a > /dev/null 2>&1; }
 
 MANCA_OBBL=0; MANCA_FAC=0; GRUPPO=""
+AUTO_COSA=(); AUTO_CMD=(); AUTO_PROVA=(); APT=""
+
+# the remedy, if it is a command of ours make can run by itself: what comes
+# before the "   (" of the explanation, starting with tools/ (bash, sh,
+# python3 or VAR=value in front); never sudo, never two commands
+automatico() {
+    local r="${1%%   (*}"
+    case "$r" in *sudo*|*"&&"*|*", "*|*" poi "*|*";"*) return 1 ;; esac
+    # the sources and the clones ask their own question (step 1, Makefile)
+    case "$r" in *prendi-sorgenti.sh*|*ripara-cloni.sh*) return 1 ;; esac
+    [[ "$r" =~ ^(((bash|sh|python3)\ |[A-Za-z0-9_]+=[^\ ]+\ )*)(tools/[^\ ]+)(.*)$ ]] || return 1
+    local prima="${BASH_REMATCH[1]}" script="${BASH_REMATCH[4]}" dopo="${BASH_REMATCH[5]}"
+    # a script without its x bit in git (mode 644) runs through its #! line
+    if [[ ! "$prima" =~ (bash|sh|python3)\ $ ]] && [ ! -x "$script" ]; then
+        case "$(head -1 "$script" 2>/dev/null)" in
+            *python3*) prima="${prima}python3 " ;;
+            "#!/bin/sh"*) prima="${prima}sh " ;;
+            *) prima="${prima}bash " ;;
+        esac
+    fi
+    printf '%s%s%s\n' "$prima" "$script" "$dopo"
+}
 
 # voce GRUPPO TIPO "BERSAGLI" "WHAT" "TEST" "REMEDY"
 voce() {
@@ -60,6 +106,18 @@ voce() {
     if [ -n "$PER" ]; then
         case " $bers " in *" $PER "*) ;; *) return ;; esac
         eval "$prova" && return
+        if [ -n "$CHIEDI" ]; then
+            local a
+            if a=$(automatico "$rimedio"); then
+                AUTO_COSA+=("$cosa"); AUTO_CMD+=("$a"); AUTO_PROVA+=("$prova")
+            elif [[ "$rimedio" =~ sudo\ apt\ install\ ([^\)]*) ]]; then
+                # only the words that are package names, not the explanation
+                for a in ${BASH_REMATCH[1]}; do
+                    [[ "$a" =~ ^[a-z0-9][a-z0-9.+-]+$ ]] && APT="$APT $a"
+                done
+            fi
+            return
+        fi
         if [ "$tipo" = obbl ]; then
             MANCA_OBBL=$((MANCA_OBBL + 1))
             echo "! MANCA (serve a 'make $PER'): $cosa"
@@ -79,6 +137,11 @@ voce() {
         printf '         rimedio: %s\n' "$rimedio"
     fi
 }
+
+# step 1 of -chiedi: the sources first, the tests below see what came
+if [ -n "$CHIEDI" ]; then
+    bash tools/prendi-sorgenti.sh -chiedi >&2
+fi
 
 # --- 1. the host -----------------------------------------------------------------
 H="strumenti della macchina (Linux)"
@@ -106,24 +169,40 @@ voce "$H" obbl "toolchain" "GMP, MPFR e MPC della macchina (per costruire GCC)" 
     "./shell.sh   (o a mano: sudo apt install libgmp-dev libmpfr-dev libmpc-dev)"
 voce "$H" fac "toolchain" "cmake (libgit2, MariaDB)" \
     "c cmake" "sudo apt install cmake"
+# what tools/prendi-sorgenti.sh and tools/ripara-cloni.sh fetch the sources with
+TUTTI="all iso iso-exos iso64 utente64 kernel64 tools64 netinst netinst64 usb usb64 toolchain"
+voce "$H" fac "$TUTTI" "git (i sorgenti di terzi e di GCC si clonano)" \
+    "c git" "sudo apt install git"
+voce "$H" fac "$TUTTI" "curl (gli archivi dei sorgenti si scaricano)" \
+    "c curl" "sudo apt install curl"
+voce "$H" fac "$TUTTI" "xz (gli archivi .tar.xz di binutils, GMP, MPFR)" \
+    "c xz" "sudo apt install xz-utils"
+voce "$H" fac "iso tools64 toolchain" "autoconf e automake (il configure di NASM preso da git: autogen.sh)" \
+    "c autoconf && c automake" "sudo apt install autoconf automake"
 
 # --- 2. third-party sources (in the project and in cross_build) -------------------
-S="sorgenti di terzi (stanno nell'archivio di backup.sh)"
+S="sorgenti di terzi (make li prende dalla rete: tools/prendi-sorgenti.sh, tools/ripara-cloni.sh)"
 voce "$S" obbl "toolchain" "albero di GCC (gcc/)" \
     "[ -f gcc/gcc/config.gcc ]" \
-    "ripristinare gcc/ dall'archivio di backup.sh (tar -xzpf .../ex-os.tar.gz)"
+    "bash tools/prendi-sorgenti.sh gcc   (make lo chiede da solo: GCC al commit per cui sono scritte le modifiche di EX-OS, tools/sorgenti-base.txt)"
 voce "$S" obbl "toolchain" "bersaglio exos dentro l'albero di GCC" \
     "grep -q 'i\[34567\]86-\*-exos\*' gcc/gcc/config.gcc 2>/dev/null" \
-    "python3 tools/gcc-exos/applica.py gcc"
+    "bash tools/prendi-sorgenti.sh gcc   (rimette le modifiche di EX-OS; a mano: python3 tools/gcc-exos/applica.py gcc)"
 voce "$S" obbl "toolchain" "sorgenti di binutils 2.44 ($N32/binutils-2.44)" \
     "[ -f $N32/binutils-2.44/configure ]" \
-    "tar -xf $N32/binutils_2.44.orig.tar.xz -C $N32   (l'archivio e' nel backup)"
+    "bash tools/prendi-sorgenti.sh binutils   (make lo chiede da solo: l'archivio ufficiale, SHA-256 controllato, con le modifiche di EX-OS)"
 voce "$S" fac "toolchain" "sorgenti di GMP, MPFR, MPC ($N32)" \
     "ls -d $N32/gmp-* $N32/mpfr-* $N32/mpc-* > /dev/null 2>&1" \
-    "cd $N32 && for a in gmp-*.tar.* mpfr-*.tar.* mpc-*.tar.*; do tar -xf \$a; done"
+    "bash tools/prendi-sorgenti.sh gmp mpfr mpc   (make lo chiede da solo)"
 voce "$S" fac "toolchain" "sorgenti di openlibm ($N32/openlibm-*)" \
     "ls -d $N32/openlibm-*/ > /dev/null 2>&1" \
-    "cd $N32 && tar -xf openlibm-*.tar.gz"
+    "bash tools/prendi-sorgenti.sh openlibm   (make lo chiede da solo)"
+voce "$S" fac "iso tools64 toolchain" "sorgenti di GNU make 4.2 (make/: il make che gira in EX-OS)" \
+    "[ -f make/job.c ]" \
+    "bash tools/prendi-sorgenti.sh make   (make lo chiede da solo)"
+voce "$S" fac "iso tools64 toolchain" "sorgenti di NASM (nasm/: il nasm che gira in EX-OS)" \
+    "[ -f nasm/asm/nasm.c ]" \
+    "bash tools/prendi-sorgenti.sh nasm   (make lo chiede da solo)"
 voce "$S" obbl "all iso iso-exos iso64 utente64 netinst netinst64" "albero di QuickJS (quickjs/)" \
     "[ -f quickjs/quickjs.c ]" \
     "make quickjs-prendi   (scarica quickjs-ng dal repository ufficiale, chiedendo conferma)"
@@ -132,20 +211,20 @@ voce "$S" obbl "all iso iso-exos iso64 utente64 netinst netinst64" "QuickJS adat
     "make quickjs-prendi   (oppure: python3 tools/quickjs-exos/applica.py quickjs)"
 # the git clones at the root (tools/cloni.txt): from a bare clone of EX-OS
 # they are fetched again, after MEGA their links, modes and .git come back
-voce "$S" fac "iso iso64 tools64" "cloni git dei sorgenti di terzi (mesa, php-src, httpd... in tools/cloni.txt)" \
+voce "$S" fac "all iso iso-exos iso64 utente64 kernel64 tools64 netinst netinst64 usb usb64" "cloni git dei sorgenti di terzi (mesa, php-src, httpd... in tools/cloni.txt)" \
     "bash tools/ripara-cloni.sh -n > /dev/null 2>&1" \
-    "bash tools/ripara-cloni.sh   (make iso e make iso64 lo chiedono da soli)"
+    "bash tools/ripara-cloni.sh   (make lo chiede da solo)"
 voce "$S" fac "iso iso64 toolchain" "clone di OpenSSL (openssl/)" \
     "[ -f openssl/Configure ]" "bash tools/ripara-cloni.sh openssl   (make iso e make iso64 lo chiedono; poi lo costruiscono se mancano le librerie)"
 voce "$S" fac "iso toolchain" "albero di FreeBASIC 1.10.1" \
-    "[ -d freebasic/FreeBASIC-1.10.1-source-bootstrap/src/compiler ] || [ -d FreeBASIC-1.10.1-source-bootstrap/src/compiler ]" \
+    "grep -qs FB_COMPTARGET_EXOS freebasic/FreeBASIC-1.10.1-source-bootstrap/src/compiler/fbc.bas FreeBASIC-1.10.1-source-bootstrap/src/compiler/fbc.bas" \
     "bash tools/freebasic-exos/prendi.sh   (make iso lo chiede da solo: scarica il pacchetto ufficiale e ne controlla lo SHA-256)"
 
 # --- 3. the 32-bit toolchain and what is built with it ----------------------------
 T="toolchain i386-exos (32 bit)"
 voce "$T" obbl "all iso iso-exos netinst" "compilatore incrociato i386-exos ($C32)" \
     "[ -x $C32/bin/i386-exos-gcc ]" \
-    "tools/gcc-exos/prepara-cross.sh, poi il configure di GCC: tools/gcc-exos/leggimi.md, passi 1-4"
+    "TC32=${EXOS_FUORI}/cross_build/exos-cross tools/gcc-exos/cross32.sh   (circa 40 minuti: binutils, GCC, libgcc, libm, libstdc++; dai sorgenti di tools/sorgenti-base.txt)"
 voce "$T" obbl "all iso iso-exos netinst" "libgcc di i386-exos" \
     "libgcc $C32 i386-exos" "tools/ricostruisci-bersaglio.sh libgcc"
 voce "$T" obbl "all iso iso-exos netinst" "openlibm per i386-exos (libm.a)" \
@@ -181,9 +260,9 @@ Q="toolchain x86_64-exos (64 bit)"
 voce "$Q" obbl "tools64" "compilatore incrociato x86_64-exos ($C64)" \
     "[ -x $C64/bin/x86_64-exos-gcc ]" "tools/gcc-exos/cross64.sh   (piu' di un'ora)"
 voce "$Q" fac "utente64 iso64 netinst64" "libgcc e libm di x86_64-exos (per quickjs.so)" \
-    "libgcc $C64 x86_64-exos && [ -f $C64/x86_64-exos/lib/libm.a ]" "tools/gcc-exos/cross64.sh"
+    "libgcc $C64 x86_64-exos && [ -f $C64/x86_64-exos/lib/libm.a ]" "tools/gcc-exos/cross64.sh gcc libm"
 voce "$Q" fac "tools64" "GCC, binutils, make e nasm nativi a 64 bit ($N64)" \
-    "[ -d $N64/build-gcc ] && [ -x $N64/build-make/make ]" "tools/gcc-exos/cross64.sh"
+    "[ -d $N64/build-gcc ] && [ -x $N64/build-make/make ]" "tools/gcc-exos/cross64.sh gcclibs nbinutils ngcc nmake nnasm"
 voce "$Q" fac "tools64" "OpenSSL per x86_64-exos" \
     "[ -f ${EXOS_FUORI}/cross_build/openssl-build-exos64/libssl.a ]" "tools/openssl-exos/costruisci.sh 64"
 voce "$Q" fac "tools64" "libgit2 per x86_64-exos" \
@@ -227,6 +306,49 @@ voce "$B" fac "iso64" "albero del CD a 32 bit (${EXOS_FUORI}/build/iso-exos: ker
     "[ -d ${EXOS_FUORI}/build/iso-exos ]" "make iso-exos"
 
 # --- the verdict -------------------------------------------------------------------
+if [ -n "$CHIEDI" ]; then
+    risposta() {   # risposta DOMANDA -> s, u, n or nessuno
+        local r=""
+        if [ "${COSTRUISCI_SI:-}" = 1 ]; then echo s; return; fi
+        if ! { exec 3<>/dev/tty; } 2>/dev/null; then echo nessuno; return; fi
+        printf '%s ' "$1" >&3
+        read -r r <&3 || r=""
+        exec 3>&-
+        case "$r" in s|S|si|SI|y|Y) echo s ;; u|U) echo u ;; *) echo n ;; esac
+    }
+    if [ -n "$APT" ]; then
+        # one line, every package once, in the order met
+        APT=$(printf '%s\n' $APT | awk '!visto[$0]++' | tr '\n' ' ')
+        echo "! Programmi della macchina che mancano a 'make $PER': make non li installa (vogliono sudo)." >&2
+        echo "    sudo apt install $APT" >&2
+    fi
+    n=${#AUTO_CMD[@]}
+    [ "$n" -gt 0 ] && [ "${COSTRUISCI_NO:-}" != 1 ] || exit 0
+    echo "Strumenti che mancano a 'make $PER' e che so costruire:" >&2
+    for ((i = 0; i < n; i++)); do echo "  ${AUTO_COSA[$i]}   <- ${AUTO_CMD[$i]}" >&2; done
+    r=$(risposta "Li costruisco adesso? (puo' volerci molto) [s=tutti / u=uno per uno / N=nessuno]")
+    case $r in
+        nessuno) echo "nessun terminale per chiedere: non li costruisco (COSTRUISCI_SI=1 conferma in anticipo)." >&2; exit 0 ;;
+        n) echo "Non li costruisco: i comandi sono qui sopra." >&2; exit 0 ;;
+    esac
+    for ((i = 0; i < n; i++)); do
+        # an earlier build may have made this one too
+        eval "${AUTO_PROVA[$i]}" && { echo "  ${AUTO_COSA[$i]}: c'e' gia'" >&2; continue; }
+        if [ "$r" = u ] && [ "$(risposta "  ${AUTO_COSA[$i]}: lo costruisco (${AUTO_CMD[$i]})? [s/N]")" != s ]; then
+            continue
+        fi
+        echo "=== ${AUTO_COSA[$i]}: ${AUTO_CMD[$i]}" >&2
+        # without the outer make's variables (its -n, its jobserver), and the
+        # question already answered for the scripts that ask their own
+        if env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u MAKEOVERRIDES FREEBASIC_SI=1 \
+               bash -c "${AUTO_CMD[$i]}" >&2 && eval "${AUTO_PROVA[$i]}"; then
+            echo "=== ${AUTO_COSA[$i]}: fatto" >&2
+        else
+            echo "! ${AUTO_COSA[$i]}: non riuscito (${AUTO_CMD[$i]}): vedi i messaggi qui sopra" >&2
+        fi
+    done
+    exit 0
+fi
 if [ -n "$PER" ]; then
     [ $MANCA_OBBL -gt 0 ] && { echo "! 'make $PER' non puo' partire: prima i rimedi qui sopra."; exit 1; }
     exit 0

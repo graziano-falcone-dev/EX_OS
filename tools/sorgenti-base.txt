@@ -1,0 +1,29 @@
+# tools/sorgenti-base.txt — the sources the toolchain is built from, fetched by
+# tools/prendi-sorgenti.sh (make asks for them by itself)
+#
+#   nome|tipo|origine|fisso|sha256|dove|segno|applica
+#
+# tipo     git (fisso = the commit) or tar (fisso = the version, sha256 checked)
+# dove     the folder; @NATIVI@ is $EXOS_FUORI/cross_build/exos-native
+# segno    a file that is there when the tree is there
+# applica  EX-OS's changes, run from the project root ({} = the folder);
+#          "-" none (GMP, MPFR, MPC: tools/gcc-exos/cross64.sh adapts them);
+#          NASM's git tree has no configure: autogen.sh makes it, as in the
+#          tree the NASM in use was built from (cross64.sh's nnasm wants it)
+#
+# ! FIXED, NEVER "THE LATEST" (the user, 21 December 2026: «probabile che i
+# nuovi clone siano aggiornati nel frattempo [...] se manca deve dichiarare
+# che la patch e' per una versione precedente»). Each line is the version
+# EX-OS's changes were written for and the compilers in use were built from
+# (found on 21 December 2026 by comparing the trees of the build of August
+# file by file: GCC trunk of 1 August 2026, NASM master of 19 August 2026,
+# GNU make 4.2 - the same files, but for the lines applica.py writes).
+# A newer version goes here only together with applica.py working on it.
+gcc|git|https://gcc.gnu.org/git/gcc.git|6bf6dad534766300376dec6d093d49b89a452ea1|-|gcc|gcc/config.gcc|python3 tools/gcc-exos/applica.py {}
+binutils|tar|https://ftp.gnu.org/gnu/binutils/binutils-2.44.tar.xz|2.44|ce2017e059d63e67ddb9240e9d4ec49c2893605035cd60e92ad53177f4377237|@NATIVI@/binutils-2.44|configure|python3 tools/binutils-exos/applica.py {}
+gmp|tar|https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz|6.3.0|a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898|@NATIVI@/gmp-6.3.0|configure|-
+mpfr|tar|https://ftp.gnu.org/gnu/mpfr/mpfr-4.2.1.tar.xz|4.2.1|277807353a6726978996945af13e52829e3abd7a9a5b7fb2793894e18f1fcbb2|@NATIVI@/mpfr-4.2.1|configure|-
+mpc|tar|https://ftp.gnu.org/gnu/mpc/mpc-1.3.1.tar.gz|1.3.1|ab642492f5cf882b74aa0cb730cd410a81edcdbec895183ce930e706c1c759b8|@NATIVI@/mpc-1.3.1|configure|-
+openlibm|tar|https://github.com/JuliaMath/openlibm/archive/refs/tags/v0.8.7.tar.gz|0.8.7|e328a1d59b94748b111e022bca6a9d2fc0481fb57d23c87d90f394b559d4f062|@NATIVI@/openlibm-0.8.7|Makefile|-
+make|tar|https://ftp.gnu.org/gnu/make/make-4.2.tar.gz|4.2|e968ce3c57ad39a593a92339e23eb148af6296b9f40aa453a9a9202c99d34436|make|job.c|python3 tools/make-exos/applica.py {}
+nasm|git|https://github.com/netwide-assembler/nasm.git|fbdc88565ccccfa0e8c69b21b1953d1eded02e89|-|nasm|asm/nasm.c|python3 tools/nasm-exos/applica.py {} && cd {} && sh autogen.sh

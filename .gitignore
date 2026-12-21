@@ -674,3 +674,6 @@ __pycache__/
 # netinst intero ciascuna). Lo script ora rifiuta le cartelle relative.
 /32/
 /64/
+
+# cartelle temporanee di tools/prendi-sorgenti.sh mentre prende un sorgente
+/.*.prendi.*/
